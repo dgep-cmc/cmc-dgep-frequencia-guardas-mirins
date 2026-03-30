@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frequência Guardas-Mirins - CMC</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    
+    <style>
+        body { background-color: #f8f9fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { border: none; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        .logo-camara { max-height: 80px; object-fit: contain; }
+        
+        .input-text { text-align: center; font-size: 0.85rem; transition: all 0.2s; }
+        .input-text:disabled { background-color: #e9ecef; border-color: transparent; }
+        
+        .col-check { min-width: 40px; }
+        .col-mat { min-width: 90px; }
+        .col-lotacao { min-width: 140px; }
+        .col-presenca { min-width: 120px; }
+        .col-periodo { min-width: 120px; }
+        .col-controle { min-width: 130px; }
+        
+        .form-check-input { cursor: pointer; transform: scale(1.2); }
+
+        .input-invalido {
+            border-color: #dc3545 !important;
+            background-color: #fff5f5 !important;
+            box-shadow: 0 0 0 2px rgba(220,53,69,0.15) !important;
+        }
+        .linha-invalida td {
+            background-color: #fff5f5 !important;
+        }
+
+        #toast-container {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .toast-msg {
+            padding: 14px 20px;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: #fff;
+            box-shadow: 0 4px 18px rgba(0,0,0,0.18);
+            animation: slideIn 0.3s ease;
+            max-width: 360px;
+        }
+        .toast-erro    { background-color: #dc3545; }
+        .toast-sucesso { background-color: #198754; }
+        .toast-aviso   { background-color: #fd7e14; }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(40px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+
+        /* Campo responsável preenchido automaticamente */
+        #inputResponsavel {
+            background-color: #e8f0fb;
+            font-weight: 600;
+            color: #003580;
+        }
+    </style>
+</head>
+<body>
+
+<div id="toast-container"></div>
+
+<div class="container-fluid mt-4 mb-5 px-4">
+    <div class="card p-4 p-md-5">
+        
+        <div class="text-center border-bottom mb-4 pb-4">
+            <img id="imgLogo" src="logo_cmc.png" alt="Logo CMC" class="logo-camara mb-3" onerror="this.style.display='none';">
+            <h2 class="text-primary fw-bold mb-2">Formulário de Frequência</h2>
+            <div class="mb-4">
+                <span class="badge bg-primary px-4 py-2 fs-5 rounded-pill shadow-sm">Guardas-Mirins</span>
+            </div>
+            <div id="statusConexao" class="badge bg-secondary p-2">Aguardando inicialização...</div>
+        </div>
+
+        <div id="areaFallback" class="alert alert-warning d-none mb-4 shadow-sm">
+            <h6 class="fw-bold">⚠️ A conexão automática foi bloqueada pelo navegador ou rede.</h6>
+            <p class="mb-2 small">Para continuar, baixe a planilha do Google como CSV e faça o upload abaixo:</p>
+            <input type="file" id="inputArquivoCSV" accept=".csv" class="form-control form-control-sm w-50">
+        </div>
+
+        <div class="row mb-3 bg-light p-3 border rounded mx-0">
+            <div class="col-md-4">
+                <label class="form-label fw-bold">1. Lotação:</label>
+                <select id="selectLotacao" class="form-select border-primary" disabled>
+                    <option value="">Aguarde o carregamento...</option>
+                </select>
+            </div>
+            <div class="col-md-5 mt-3 mt-md-0">
+                <label class="form-label fw-bold">2. Responsável:</label>
+                <input type="text" id="inputResponsavel" class="form-control border-primary" placeholder="Preenchido automaticamente" readonly>
+                <select id="selectResponsavel" class="form-select border-warning d-none" onchange="carregarTabelaPorResponsavel()">
+                    <option value="">Selecione o responsável...</option>
+                </select>
+                <div id="hintResponsavel" class="d-none mt-1">
+                    <small class="text-warning fw-bold">⚠️ Esta lotação possui mais de um responsável. Selecione para carregar a tabela.</small>
+                </div>
+            </div>
+            <div class="col-md-3 mt-3 mt-md-0">
+                <label class="form-label fw-bold">3. Mês/Ano:</label>
+                <input type="month" id="inputMesAno" class="form-control border-primary">
+            </div>
+        </div>
+
+        <div class="row mb-4 bg-light px-3 pb-3 border rounded mx-0">
+            <div class="col-md-6">
+                <label class="form-label fw-bold">E-mail institucional do Responsável:</label>
+                <input type="email" id="inputEmail" class="form-control border-primary" placeholder="exemplo@cmc.pr.gov.br">
+            </div>
+        </div>
+
+        <div id="areaTabela" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-3 bg-white p-3 border rounded">
+                <h5 class="mb-0 text-secondary">Lotação: <span id="spanLotacao" class="text-primary fw-bold"></span></h5>
+                <h5 class="mb-0 text-secondary">Responsável: <span id="spanResponsavel" class="text-primary fw-bold"></span></h5>
+            </div>
+            
+            <div class="table-responsive border rounded shadow-sm">
+                <table class="table table-hover align-middle bg-white mb-0 text-center">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="col-check align-middle">
+                                <input class="form-check-input border-secondary" type="checkbox" id="checkAll" checked onclick="toggleAllChecks(this)" title="Marcar/Desmarcar Todos">
+                            </th>
+                            <th class="text-start col-mat">Matrícula</th>
+                            <th class="text-start">Nome</th>
+                            <th class="text-start col-lotacao">Lotação</th>
+                            <th class="col-periodo">Período</th>
+                            <th class="col-presenca">Presença</th>
+                            <th class="col-controle">Faltas</th>
+                            <th class="col-controle">Atestados/<br>Afastamentos*</th>
+                            <th class="col-controle">Férias</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabelaBody"></tbody>
+                </table>
+            </div>
+
+            <div id="areaErros" class="d-none alert alert-danger mt-3 shadow-sm">
+                <h6 class="fw-bold mb-2">⛔ Corrija os erros antes de gerar o PDF:</h6>
+                <ul id="listaErros" class="mb-0 small"></ul>
+            </div>
+
+            <div class="mt-4 border-top pt-4 text-center">
+                <h6 class="text-muted fw-bold mb-3">FINALIZAÇÃO</h6>
+                <button id="btnGerarPDF" class="btn btn-success btn-lg px-5 fw-bold shadow-sm mb-2">
+                    📄 Gerar Relatório e Ir para o Envio
+                </button>
+                <p class="small text-muted">O sistema fará o download do arquivo e abrirá a tela de anexo automaticamente.</p>
+                <div class="text-start mt-4">
+                    <button id="btnLimpar" class="btn btn-outline-secondary btn-sm fw-bold">🔄 Limpar Tela</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // CSV dos Guardas-Mirins atualizado
+    const LINK_CSV = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRR8cfdnl8La2zQ16L8ZsBZ7B8a6ZJbF09usvFGUtMy_6u3s6Cs8H5l_d9CAtZM8p6xxAWPmkyILjnA/pub?gid=977002636&single=true&output=csv";
+
+    // URL do Apps Script de Guardas-Mirins atualizada
+    const URL_APPSCRIPT_SALVAR = "https://script.google.com/macros/s/AKfycbwclAKayG54KFvpTg_KRuCPOwajnMyXvPGJasSOUMmytnQMwO1cWQOW0T03HK5LMkHZkA/exec";
+
+    let baseGeral = [];
+
+    function mostrarToast(mensagem, tipo = 'aviso') {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        toast.className = `toast-msg toast-${tipo}`;
+        toast.textContent = mensagem;
+        container.appendChild(toast);
+        setTimeout(() => toast.remove(), 4000);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+        const data = new Date();
+        let mes = data.getMonth();
+        let ano = data.getFullYear();
+        if (mes === 0) { mes = 12; ano = ano - 1; }
+        document.getElementById("inputMesAno").value = `${ano}-${String(mes).padStart(2, '0')}`;
+        tentaConectarPlanilha();
+    });
+
+    function buscarValorInteligente(obj, termosBusca) {
+        const chaves = Object.keys(obj);
+        for (let chave of chaves) {
+            const chaveLimpa = chave.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+            for (let termo of termosBusca) {
+                if (chaveLimpa.includes(termo)) return obj[chave] || "";
+            }
+        }
+        return "";
+    }
+
+    function tentaConectarPlanilha() {
+        const status = document.getElementById("statusConexao");
+        status.className = "badge bg-info p-2";
+        status.innerHTML = "Conectando ao Google Sheets...";
+        Papa.parse(LINK_CSV + "&t=" + new Date().getTime(), {
+            download: true, header: true, skipEmptyLines: true,
+            transformHeader: h => h.trim(),
+            complete: function(results) {
+                if (results.data && results.data.length > 0) {
+                    processarDados(results.data);
+                    status.className = "badge bg-success p-2";
+                    status.innerHTML = "✓ Base carregada automaticamente";
+                    setTimeout(() => { status.style.visibility = 'hidden'; }, 3000);
+                } else { falhaConexao(); }
+            },
+            error: () => falhaConexao()
+        });
+    }
+
+    function falhaConexao() {
+        const status = document.getElementById("statusConexao");
+        status.className = "badge bg-danger p-2";
+        status.innerHTML = "⚠ Conexão automática falhou";
+        document.getElementById("selectLotacao").innerHTML = '<option value="">Use a opção de upload acima.</option>';
+        document.getElementById("areaFallback").classList.remove("d-none");
+    }
+
+    document.getElementById("inputArquivoCSV").addEventListener("change", function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        Papa.parse(file, {
+            header: true, skipEmptyLines: true,
+            transformHeader: h => h.trim(),
+            complete: function(results) {
+                processarDados(results.data);
+                document.getElementById("statusConexao").className = "badge bg-success p-2";
+                document.getElementById("statusConexao").innerHTML = "✓ Base carregada por arquivo";
+                document.getElementById("areaFallback").classList.add("d-none");
+            }
+        });
+    });
+
+    function processarDados(dados) {
+        baseGeral = dados;
+        const listaLotacoes = [...new Set(baseGeral.map(item =>
+            item["Lotação"] || item["Lotação (Gabinete)"] || item["Lotacao"] || ""
+        ))].filter(Boolean).sort();
+        const select = document.getElementById("selectLotacao");
+        select.innerHTML = '<option value="">Selecione a lotação...</option>';
+        listaLotacoes.forEach(lot => { select.innerHTML += `<option value="${lot}">${lot}</option>`; });
+        select.disabled = false;
+    }
+
+    // Ao selecionar a lotação, verifica quantos responsáveis distintos existem
+    document.getElementById("selectLotacao").addEventListener("change", (e) => {
+        const lotacao = e.target.value;
+        const tbody = document.getElementById("tabelaBody");
+        tbody.innerHTML = "";
+        document.getElementById("checkAll").checked = true;
+        document.getElementById("areaErros").classList.add("d-none");
+        document.getElementById("listaErros").innerHTML = "";
+        document.getElementById("inputResponsavel").value = "";
+        document.getElementById("areaTabela").classList.add("d-none");
+
+        // Reseta o campo de responsável para estado padrão
+        document.getElementById("inputResponsavel").classList.remove("d-none");
+        document.getElementById("selectResponsavel").classList.add("d-none");
+        document.getElementById("hintResponsavel").classList.add("d-none");
+        document.getElementById("selectResponsavel").innerHTML = '<option value="">Selecione o responsável...</option>';
+
+        if (!lotacao) return;
+
+        const membros = baseGeral.filter(s =>
+            buscarValorInteligente(s, ["lotacao"]) === lotacao || s["Lotação"] === lotacao
+        );
+
+        if (membros.length === 0) return;
+
+        // Identifica responsáveis distintos nessa lotação
+        const responsaveisDistintos = [...new Set(
+            membros.map(m => buscarValorInteligente(m, ["vereador", "responsavel"])).filter(Boolean)
+        )];
+
+        if (responsaveisDistintos.length > 1) {
+            // Mais de um responsável: exibe dropdown para escolha
+            document.getElementById("inputResponsavel").classList.add("d-none");
+            const sel = document.getElementById("selectResponsavel");
+            sel.classList.remove("d-none");
+            document.getElementById("hintResponsavel").classList.remove("d-none");
+            responsaveisDistintos.forEach(r => {
+                sel.innerHTML += `<option value="${r}">${r}</option>`;
+            });
+        } else {
+            // Apenas um responsável: preenche automaticamente e carrega tabela
+            document.getElementById("inputResponsavel").value = responsaveisDistintos[0] || "";
+            carregarTabela(lotacao, responsaveisDistintos[0] || "", membros);
+        }
+    });
+
+    // Chamada quando o usuário escolhe um responsável no dropdown
+    window.carregarTabelaPorResponsavel = function() {
+        const lotacao = document.getElementById("selectLotacao").value;
+        const responsavel = document.getElementById("selectResponsavel").value;
+        if (!responsavel) {
+            document.getElementById("areaTabela").classList.add("d-none");
+            return;
+        }
+        const membros = baseGeral.filter(s =>
+            (buscarValorInteligente(s, ["lotacao"]) === lotacao || s["Lotação"] === lotacao) &&
+            buscarValorInteligente(s, ["vereador", "responsavel"]) === responsavel
+        );
+        carregarTabela(lotacao, responsavel, membros);
+    }
+
+    // Função central que monta a tabela dado lotação, responsável e lista de membros
+    function carregarTabela(lotacao, responsavel, membros) {
+        const tbody = document.getElementById("tabelaBody");
+        tbody.innerHTML = "";
+        document.getElementById("checkAll").checked = true;
+        document.getElementById("areaErros").classList.add("d-none");
+        document.getElementById("listaErros").innerHTML = "";
+
+        document.getElementById("spanLotacao").textContent = lotacao;
+        document.getElementById("spanResponsavel").textContent = responsavel || "N/A";
+
+        membros.forEach((membro, i) => {
+            const matricula = buscarValorInteligente(membro, ["matricula"]);
+            const nome = buscarValorInteligente(membro, ["nome"]);
+            const lotacaoMembro = buscarValorInteligente(membro, ["lotacao"]);
+            const periodoFrequencia = buscarValorInteligente(membro, ["periodo"]);
+            const diasFerias = buscarValorInteligente(membro, ["ferias"]);
+            const diasFaltas = buscarValorInteligente(membro, ["falta"]);
+            const diasAtestados = buscarValorInteligente(membro, ["atestado", "afastamento"]);
+            const presencaParcial = (diasFerias.trim() !== "" || diasFaltas.trim() !== "" || diasAtestados.trim() !== "");
+            const disabledAttr = presencaParcial ? "" : "disabled";
+            const placeholderNormal = presencaParcial ? "Datas..." : "-";
+
+            tbody.innerHTML += `
+                <tr id="linha-${i}">
+                    <td class="align-middle">
+                        <input class="form-check-input border-secondary check-servidor" type="checkbox" id="check-${i}" checked onclick="verificarChecksIndividuais(); limparErroDaLinha(${i})">
+                    </td>
+                    <td class="text-secondary fw-bold text-start mat-valor">${matricula}</td>
+                    <td class="text-dark text-start">${nome}</td>
+                    <td class="text-muted text-start small">${lotacaoMembro}</td>
+                    <td>
+                        <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto w-100" id="periodo-${i}" value="${periodoFrequencia}" placeholder="Ex: 01 a 31" oninput="limparErroDaLinha(${i})">
+                    </td>
+                    <td>
+                        <select class="form-select form-select-sm border-secondary w-100" id="presenca-${i}" onchange="toggleCamposJustificativa(${i}); limparErroDaLinha(${i})">
+                            <option value="integral" ${!presencaParcial ? "selected" : ""}>Integral</option>
+                            <option value="parcial" ${presencaParcial ? "selected" : ""}>Parcial</option>
+                        </select>
+                    </td>
+                    <td>
+                        <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto w-100" id="faltas-${i}" value="${diasFaltas}" placeholder="${placeholderNormal}" ${disabledAttr} oninput="limparErroDaLinha(${i})">
+                    </td>
+                    <td>
+                        <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto w-100" id="atestados-${i}" value="${diasAtestados}" placeholder="${placeholderNormal}" ${disabledAttr} oninput="limparErroDaLinha(${i})">
+                    </td>
+                    <td>
+                        <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto w-100" id="ferias-${i}" value="${diasFerias}" placeholder="${placeholderNormal}" ${disabledAttr} oninput="limparErroDaLinha(${i})">
+                    </td>
+                </tr>`;
+        });
+        document.getElementById("areaTabela").classList.remove("d-none");
+    }
+
+    window.toggleAllChecks = function(source) {
+        document.querySelectorAll('.check-servidor').forEach(chk => chk.checked = source.checked);
+    }
+
+    window.verificarChecksIndividuais = function() {
+        const checkboxes = document.querySelectorAll('.check-servidor');
+        document.getElementById("checkAll").checked = Array.from(checkboxes).every(chk => chk.checked);
+    }
+
+    window.toggleCamposJustificativa = function(i) {
+        const presenca = document.getElementById(`presenca-${i}`).value;
+        const faltas = document.getElementById(`faltas-${i}`);
+        const atestados = document.getElementById(`atestados-${i}`);
+        const ferias = document.getElementById(`ferias-${i}`);
+        if (presenca === "integral") {
+            faltas.disabled = true; faltas.value = ""; faltas.placeholder = "-";
+            atestados.disabled = true; atestados.value = ""; atestados.placeholder = "-";
+            ferias.disabled = true; ferias.value = ""; ferias.placeholder = "-";
+        } else {
+            faltas.disabled = false; faltas.placeholder = "Datas...";
+            atestados.disabled = false; atestados.placeholder = "Datas...";
+            ferias.disabled = false; ferias.placeholder = "Datas...";
+        }
+    }
+
+    window.limparErroDaLinha = function(i) {
+        const linha = document.getElementById(`linha-${i}`);
+        if (!linha) return;
+        linha.classList.remove('linha-invalida');
+        ['periodo', 'faltas', 'atestados', 'ferias'].forEach(campo => {
+            const el = document.getElementById(`${campo}-${i}`);
+            if (el) el.classList.remove('input-invalido');
+        });
+    }
+
+    function validarFormulario() {
+        const linhas = document.querySelectorAll("#tabelaBody tr");
+        const erros = [];
+        let valido = true;
+
+        document.getElementById("areaErros").classList.add("d-none");
+        document.getElementById("listaErros").innerHTML = "";
+        document.querySelectorAll('.linha-invalida').forEach(l => l.classList.remove('linha-invalida'));
+        document.querySelectorAll('.input-invalido').forEach(el => el.classList.remove('input-invalido'));
+
+        linhas.forEach((tr, i) => {
+            const checkbox = document.getElementById(`check-${i}`);
+            if (!checkbox || !checkbox.checked) return;
+
+            const nome = tr.cells[2].innerText.trim();
+            const periodo = document.getElementById(`periodo-${i}`);
+            const presenca = document.getElementById(`presenca-${i}`).value;
+            const faltas = document.getElementById(`faltas-${i}`);
+            const atestados = document.getElementById(`atestados-${i}`);
+            const ferias = document.getElementById(`ferias-${i}`);
+            const errosLinha = [];
+
+            if (!periodo.value.trim()) {
+                periodo.classList.add('input-invalido');
+                errosLinha.push("campo Período está vazio");
+            }
+
+            if (presenca === "parcial") {
+                const temJustificativa = faltas.value.trim() || atestados.value.trim() || ferias.value.trim();
+                if (!temJustificativa) {
+                    faltas.classList.add('input-invalido');
+                    atestados.classList.add('input-invalido');
+                    ferias.classList.add('input-invalido');
+                    errosLinha.push("presença Parcial sem informar Faltas, Atestados ou Férias");
+                }
+            }
+
+            if (errosLinha.length > 0) {
+                valido = false;
+                tr.classList.add('linha-invalida');
+                erros.push(`<strong>${nome}</strong>: ${errosLinha.join("; ")}`);
+            }
+        });
+
+        if (!valido) {
+            const lista = document.getElementById("listaErros");
+            erros.forEach(e => { lista.innerHTML += `<li>${e}</li>`; });
+            document.getElementById("areaErros").classList.remove("d-none");
+            document.getElementById("areaErros").scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        return valido;
+    }
+
+    document.getElementById("btnLimpar").addEventListener("click", () => {
+        document.getElementById("selectLotacao").value = "";
+        document.getElementById("inputResponsavel").value = "";
+        document.getElementById("inputResponsavel").classList.remove("d-none");
+        document.getElementById("selectResponsavel").classList.add("d-none");
+        document.getElementById("selectResponsavel").innerHTML = '<option value="">Selecione o responsável...</option>';
+        document.getElementById("hintResponsavel").classList.add("d-none");
+        document.getElementById("inputEmail").value = "";
+        document.getElementById("areaTabela").classList.add("d-none");
+        document.getElementById("areaErros").classList.add("d-none");
+    });
+
+    document.getElementById("btnGerarPDF").addEventListener("click", () => {
+        const mesAno = document.getElementById("inputMesAno").value;
+        if (!mesAno) return mostrarToast("Selecione o Mês/Ano.", "aviso");
+
+        const lotacao = document.getElementById("spanLotacao").textContent;
+        if (!lotacao) return mostrarToast("Selecione uma lotação primeiro.", "aviso");
+
+        // Lê o responsável do campo ativo (input automático ou select de múltiplos)
+        const responsavel = document.getElementById("selectResponsavel").classList.contains("d-none")
+            ? document.getElementById("inputResponsavel").value.trim()
+            : document.getElementById("selectResponsavel").value;
+        if (!responsavel) return mostrarToast("Selecione o responsável antes de continuar.", "aviso");
+
+        const emailResponsavel = document.getElementById("inputEmail").value.trim();
+        if (!emailResponsavel) return mostrarToast("Preencha o e-mail institucional do Responsável.", "aviso");
+        if (!emailResponsavel.toLowerCase().endsWith("@cmc.pr.gov.br")) {
+            return mostrarToast("E-mail inválido! Use obrigatoriamente um e-mail @cmc.pr.gov.br.", "erro");
+        }
+
+        if (!validarFormulario()) {
+            mostrarToast("Corrija os erros destacados antes de continuar.", "erro");
+            return;
+        }
+
+        const registrosParaSalvar = [];
+        const dadosPDF = [];
+        
+        // Formata a data e hora do registro
+        const dataAgora = new Date();
+        const dataReg = dataAgora.toLocaleDateString('pt-BR') + ' ' + dataAgora.toLocaleTimeString('pt-BR');
+
+        const linhasTabelaHTML = document.querySelectorAll("#tabelaBody tr");
+
+        linhasTabelaHTML.forEach((tr, i) => {
+            const checkbox = document.getElementById(`check-${i}`);
+            if (checkbox && checkbox.checked) {
+                const mat = tr.querySelector('.mat-valor').innerText;
+                const nome = tr.cells[2].innerText;
+                const lotacaoDaLinha = tr.cells[3].innerText;
+                const periodo = document.getElementById(`periodo-${i}`).value || "-";
+                const presenca = document.getElementById(`presenca-${i}`).value.toUpperCase();
+                const faltas = document.getElementById(`faltas-${i}`).value || "-";
+                const atestados = document.getElementById(`atestados-${i}`).value || "-";
+                const ferias = document.getElementById(`ferias-${i}`).value || "-";
+                
+                // ADICIONADO: Empacota as 13 colunas exatas que vão ser gravadas na planilha
+                registrosParaSalvar.push([
+                    dataReg,
+                    mesAno,
+                    lotacao,
+                    responsavel,
+                    mat,
+                    nome,
+                    lotacaoDaLinha,
+                    periodo,
+                    presenca,
+                    faltas,
+                    atestados,
+                    ferias,
+                    emailResponsavel
+                ]);
+                
+                dadosPDF.push([mat, nome, lotacaoDaLinha, periodo, presenca, faltas, atestados, ferias]);
+            }
+        });
+
+        if (dadosPDF.length === 0) return mostrarToast("Selecione pelo menos um membro na tabela.", "aviso");
+
+        const btn = document.getElementById("btnGerarPDF");
+        const textoOriginal = btn.innerHTML;
+        btn.innerHTML = "⏳ Processando...";
+        btn.disabled = true;
+
+        // O Apps Script Trator só precisa do array de registros para colar direto!
+        fetch(URL_APPSCRIPT_SALVAR, {
+            method: "POST", mode: "no-cors",
+            headers: { "Content-Type": "text/plain" },
+            body: JSON.stringify({ registros: registrosParaSalvar })
+        }).catch(erro => console.error("Erro ao salvar no Sheets:", erro));
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('p', 'mm', 'a4');
+        const [ano, mes] = mesAno.split('-');
+        const mesesNome = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+        const nomeMes = mesesNome[parseInt(mes) - 1].toLowerCase();
+
+        function drawFooter() {
+            doc.setFontSize(7); doc.setFont("helvetica", "normal"); doc.setTextColor(100, 100, 100);
+            doc.text(`Câmara Municipal de Curitiba – Formulário de Frequência de Guardas-Mirins – ${nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)}/${ano}`, 14, 287, { maxWidth: 182, align: 'center' });
+        }
+
+        let logoWidth = 35, logoHeight = 15;
+        try {
+            const img = document.getElementById("imgLogo");
+            if (img.complete && img.naturalHeight !== 0) {
+                const ratio = img.naturalWidth / img.naturalHeight;
+                logoHeight = logoWidth / ratio;
+                doc.addImage(img, 'PNG', 14, 12, logoWidth, logoHeight);
+            }
+        } catch(e) {}
+
+        const posXBarra = 14 + logoWidth + 5;
+        doc.setLineWidth(0.5); doc.setDrawColor(180, 180, 180);
+        const alturaBarra = Math.max(logoHeight, 14);
+        doc.line(posXBarra, 12, posXBarra, 12 + alturaBarra);
+
+        const posXTexto = posXBarra + 5;
+        const meioY = 12 + (alturaBarra / 2);
+        doc.setTextColor(0, 0, 0); doc.setFontSize(12); doc.setFont("helvetica", "bold");
+        doc.text("FORMULÁRIO DE FREQUÊNCIA DE GUARDAS-MIRINS", posXTexto, meioY + 1.5);
+
+        doc.setFontSize(10); doc.setFont("helvetica", "normal");
+        doc.text("À", 14, 39);
+        doc.setFont("helvetica", "bold");
+        doc.text("Diretoria de Gestão de Pessoas (DGEP),", 14, 43);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Informamos, conforme demonstrado a seguir, a frequência dos Guardas-Mirins relativa ao mês de ${nomeMes} de ${ano}.`, 14, 50, { maxWidth: 182, align: 'justify' });
+
+        doc.setFont("helvetica", "bold");
+        doc.text(`Lotação: ${lotacao}`, 14, 63);
+        doc.text(`Responsável: ${responsavel}`, 14, 68);
+
+        doc.autoTable({
+            startY: 75, theme: 'grid',
+            headStyles: { fillColor: [230, 230, 230], textColor: [0,0,0], fontStyle: 'bold', halign: 'center' },
+            head: [['Matrícula', 'Nome', 'Lotação', 'Período', 'Presença', 'Faltas', 'Atestados/\nAfastamentos*', 'Férias']],
+            body: dadosPDF,
+            styles: { fontSize: 7.5, halign: 'center', valign: 'middle' },
+            columnStyles: {
+                0: { halign: 'left', fontStyle: 'bold' },
+                1: { halign: 'left', fontStyle: 'normal' },
+                2: { halign: 'left', fontStyle: 'italic', cellWidth: 30 }
+            },
+            margin: { bottom: 20 },
+            didDrawPage: function(data) { drawFooter(); }
+        });
+
+        let finalY = doc.lastAutoTable.finalY + 8;
+        if (finalY + 60 > 275) { doc.addPage(); finalY = 20; drawFooter(); }
+
+        doc.setFontSize(8); doc.setFont("helvetica", "italic"); doc.setTextColor(0, 0, 0);
+        doc.text("*Em caso de afastamento por motivos de saúde, superior a 3 dias, enviar o atestado à Saúde Ocupacional por meio de Comunicado específico do SPAE.", 14, finalY, { maxWidth: 182 });
+
+        const dataAgora = new Date();
+        const dataFormatada = dataAgora.toLocaleDateString('pt-BR');
+        const horaFormatada = dataAgora.toLocaleTimeString('pt-BR');
+
+        doc.setFontSize(10); doc.setFont("helvetica", "normal"); doc.setTextColor(0, 0, 0);
+        doc.text(`Data: ${dataFormatada}`, 14, finalY + 15);
+        doc.text("____________________________________________________", 105, finalY + 30, { align: 'center' });
+        doc.text("Assinatura do Responsável", 105, finalY + 35, { align: 'center' });
+        doc.setFont("helvetica", "bold");
+        doc.text(responsavel, 105, finalY + 40, { align: 'center' });
+
+        doc.setFontSize(8); doc.setFont("helvetica", "normal"); doc.setTextColor(100, 100, 100);
+        doc.text(`Documento gerado por: ${emailResponsavel}`, 105, finalY + 46, { align: 'center' });
+        doc.text(`Data e Hora da geração: ${dataFormatada} às ${horaFormatada}`, 105, finalY + 50, { align: 'center' });
+
+        const totalPages = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= totalPages; i++) {
+            doc.setPage(i);
+            doc.setFontSize(8); doc.setFont("helvetica", "normal"); doc.setTextColor(100, 100, 100);
+            doc.text(`Página ${i} de ${totalPages}`, 196, 16, { align: 'right' });
+        }
+
+        doc.save(`Frequencia_GuardaMirim_${lotacao.replace(/\s+/g, '_')}_${ano}_${mes}.pdf`);
+
+        setTimeout(() => {
+            const linkGoogleForms = "https://docs.google.com/forms/d/e/1FAIpQLScPBMjHVZLX2j8t-ivWfwrI3OXS7rh5oPDRlQr1tQyYx0BOpQ/viewform?usp=header";
+            window.open(linkGoogleForms, "_blank");
+            btn.innerHTML = textoOriginal;
+            btn.disabled = false;
+            mostrarToast("✅ PDF gerado! Anexe o arquivo na aba que acabou de abrir.", "sucesso");
+        }, 800);
+    });
+</script>
+</body>
+</html>
